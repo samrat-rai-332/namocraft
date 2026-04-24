@@ -7,7 +7,7 @@ import { users, accounts, sessions, verificationTokens } from "@/db/auth-schema"
 import { isAdminEmail, registerDbAdmin } from "@/lib/admin";
 import { verifyPassword } from "@/lib/password";
 import { sendNewsletterWelcomeEmail } from "@/lib/notifications";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: DrizzleAdapter(db, {
@@ -35,7 +35,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const [user] = await db
           .select()
           .from(users)
-          .where(eq(users.email, normalizedEmail))
+          .where(sql`lower(${users.email}) = ${normalizedEmail}`)
           .limit(1);
 
         if (!user?.passwordHash) {
@@ -60,25 +60,34 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
     }),
   ],
+  session: {
+    strategy: "jwt",
+  },
   pages: {
     signIn: "/auth/signin",
   },
   callbacks: {
-    async session({ session, user }) {
-      session.user.id = user.id;
+    async jwt({ token, user }) {
+      if (user) {
+        token.id = user.id;
+      }
+      return token;
+    },
+    async session({ session, token }) {
+      session.user.id = token.id as string;
 
       // Check DB role
       const [dbUser] = await db
         .select({ role: users.role })
         .from(users)
-        .where(eq(users.id, user.id))
+        .where(eq(users.id, token.id as string))
         .limit(1);
 
-      if (dbUser?.role === "admin" && user.email) {
-        registerDbAdmin(user.email);
+      if (dbUser?.role === "admin" && session.user.email) {
+        registerDbAdmin(session.user.email);
       }
 
-      session.user.isAdmin = isAdminEmail(session.user.email || user.email);
+      session.user.isAdmin = isAdminEmail(session.user.email);
       return session;
     },
   },
